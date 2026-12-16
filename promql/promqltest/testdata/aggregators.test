@@ -340,6 +340,40 @@ eval instant at 50m bottomk(3, http_requests{job="api-server",group="production"
 	http_requests{job="api-server", instance="1", group="production"}	200
 	http_requests{job="api-server", instance="2", group="production"}	NaN
 
+load 5m
+	tied{instance="a"} 1 1 1
+	tied{instance="b"} 2 2 2
+	tied{instance="c"} 3 3 3
+
+# Multiplication produces tied values, with different input order for instant and range queries.
+eval instant at 10m topk(2, topk(3, tied) * 0)
+	expect ordered
+	{instance="a"} 0
+	{instance="b"} 0
+
+eval instant at 10m bottomk(2, topk(3, tied) * 0)
+	expect ordered
+	{instance="a"} 0
+	{instance="b"} 0
+
+eval range from 0m to 10m step 5m topk(2, topk(3, tied) * 0)
+	{instance="a"} 0 0 0
+	{instance="b"} 0 0 0
+
+eval range from 0m to 10m step 5m bottomk(2, topk(3, tied) * 0)
+	{instance="a"} 0 0 0
+	{instance="b"} 0 0 0
+
+eval instant at 10m topk(2, topk(3, tied) * NaN)
+	expect ordered
+	{instance="a"} NaN
+	{instance="b"} NaN
+
+eval instant at 10m bottomk(2, topk(3, tied) * NaN)
+	expect ordered
+	{instance="a"} NaN
+	{instance="b"} NaN
+
 # Test topk and bottomk allocate min(k, input_vector) for results vector
 eval instant at 50m bottomk(9999999999, http_requests{job="app-server",group="canary"})
 	expect ordered

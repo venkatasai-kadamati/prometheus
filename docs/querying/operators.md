@@ -501,6 +501,8 @@ samples in the input vector are ignored, flagged by an info-level annotation.
 Similar to `min` and `max`, they only operate on float samples, considering `NaN` values
 to be farthest from the top or bottom, respectively. Histogram samples in the
 input vector are ignored, flagged by an info-level annotation.
+When samples have equal values, including ties between `NaN` values, both
+operators prefer series with lexicographically smaller label sets.
 
 If used in an instant query, `topk` and `bottomk` return series ordered by
 value in descending or ascending order, respectively. If used with `by` or

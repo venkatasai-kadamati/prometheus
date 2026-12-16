@@ -5063,28 +5063,13 @@ seriesLoop:
 					heap: make(vectorByValueHeap, 1, k),
 				}
 				group.heap[0] = s
-			case parser.TOPK:
-				*group = groupedAggregation{
-					seen: true,
-					heap: make(vectorByValueHeap, 0, k),
-				}
+			case parser.TOPK, parser.BOTTOMK:
 				if s.H != nil {
-					group.seen = false
-					annos.Add(annotations.NewHistogramIgnoredInAggregationInfo("topk", e.PosRange))
-				} else {
-					heap.Push(&group.heap, &s)
+					annos.Add(annotations.NewHistogramIgnoredInAggregationInfo(op.String(), e.PosRange))
+					continue
 				}
-			case parser.BOTTOMK:
-				*group = groupedAggregation{
-					seen: true,
-					heap: make(vectorByValueHeap, 0, k),
-				}
-				if s.H != nil {
-					group.seen = false
-					annos.Add(annotations.NewHistogramIgnoredInAggregationInfo("bottomk", e.PosRange))
-				} else {
-					heap.Push(&group.heap, &s)
-				}
+				*group = groupedAggregation{seen: true, heap: make(vectorByValueHeap, 1, k)}
+				group.heap[0] = s
 			}
 			continue
 		}
@@ -5097,12 +5082,11 @@ seriesLoop:
 				// Ignore histogram sample and add info annotation.
 				annos.Add(annotations.NewHistogramIgnoredInAggregationInfo("topk", e.PosRange))
 			case int64(len(group.heap)) < k:
-				heap.Push(&group.heap, &s)
-			case group.heap[0].F < s.F || (math.IsNaN(group.heap[0].F) && !math.IsNaN(s.F)):
-				// This new element is bigger than the previous smallest element - overwrite that.
+				heap.Push(topKHeap{&group.heap}, &s)
+			case rankLess(group.heap[0], s, true):
 				group.heap[0] = s
 				if k > 1 {
-					heap.Fix(&group.heap, 0) // Maintain the heap invariant.
+					heap.Fix(topKHeap{&group.heap}, 0)
 				}
 			}
 
@@ -5113,12 +5097,11 @@ seriesLoop:
 				// Ignore histogram sample and add info annotation.
 				annos.Add(annotations.NewHistogramIgnoredInAggregationInfo("bottomk", e.PosRange))
 			case int64(len(group.heap)) < k:
-				heap.Push((*vectorByReverseValueHeap)(&group.heap), &s)
-			case group.heap[0].F > s.F || (math.IsNaN(group.heap[0].F) && !math.IsNaN(s.F)):
-				// This new element is smaller than the previous biggest element - overwrite that.
+				heap.Push(bottomKHeap{&group.heap}, &s)
+			case rankLess(group.heap[0], s, false):
 				group.heap[0] = s
 				if k > 1 {
-					heap.Fix((*vectorByReverseValueHeap)(&group.heap), 0) // Maintain the heap invariant.
+					heap.Fix(bottomKHeap{&group.heap}, 0)
 				}
 			}
 
@@ -5185,7 +5168,7 @@ seriesLoop:
 		case parser.TOPK:
 			// The heap keeps the lowest value on top, so reverse it.
 			if len(aggr.heap) > 1 {
-				sort.Sort(sort.Reverse(aggr.heap))
+				sort.Sort(sort.Reverse(topKHeap{&aggr.heap}))
 			}
 			for _, v := range aggr.heap {
 				add(v.Metric, v.F, v.H, v.DropName)
@@ -5194,7 +5177,7 @@ seriesLoop:
 		case parser.BOTTOMK:
 			// The heap keeps the highest value on top, so reverse it.
 			if len(aggr.heap) > 1 {
-				sort.Sort(sort.Reverse((*vectorByReverseValueHeap)(&aggr.heap)))
+				sort.Sort(sort.Reverse(bottomKHeap{&aggr.heap}))
 			}
 			for _, v := range aggr.heap {
 				add(v.Metric, v.F, v.H, v.DropName)
@@ -5208,6 +5191,29 @@ seriesLoop:
 	}
 
 	return mat, annos
+}
+
+type topKHeap struct{ *vectorByValueHeap }
+
+func (h topKHeap) Less(i, j int) bool {
+	return rankLess((*h.vectorByValueHeap)[i], (*h.vectorByValueHeap)[j], true)
+}
+
+type bottomKHeap struct{ *vectorByValueHeap }
+
+func (h bottomKHeap) Less(i, j int) bool {
+	return rankLess((*h.vectorByValueHeap)[i], (*h.vectorByValueHeap)[j], false)
+}
+
+// rankLess reports whether a ranks behind b.
+func rankLess(a, b Sample, top bool) bool {
+	if a.F == b.F || (math.IsNaN(a.F) && math.IsNaN(b.F)) {
+		return labels.Compare(a.Metric, b.Metric) > 0
+	}
+	if top {
+		return a.F < b.F || math.IsNaN(a.F)
+	}
+	return a.F > b.F || math.IsNaN(a.F)
 }
 
 // aggregationCountValues evaluates count_values on vec.
